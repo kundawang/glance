@@ -3,7 +3,7 @@
 {{- define "widget-content" }}
 <ul class="dynamic-columns list-gap-20 list-with-separator">
     {{- range .Containers }}
-    <li class="docker-container flex items-center gap-15">
+    <li class="docker-container flex items-center gap-15"{{ if .Controllable }} data-docker-container-id="{{ .ID }}" data-docker-container-state="{{ .State }}"{{ end }}>
         <div class="shrink-0" data-popover-type="html" data-popover-position="above" data-popover-offset="0.25" data-popover-margin="0.1rem" data-popover-max-width="400px" aria-hidden="true">
             <img class="docker-container-icon{{ if .Icon.AutoInvert }} flat-icon{{ end }}" src="{{ .Icon.URL }}" alt="" loading="lazy">
             <div data-popover-html>
@@ -36,6 +36,26 @@
         <div class="margin-left-auto shrink-0" data-popover-type="text" data-popover-position="above" data-popover-text="{{ .State }}" aria-label="{{ .State }}">
         {{ template "state-icon" .StateIcon }}
         </div>
+
+        {{- if .Controllable }}
+        <div class="docker-container-actions shrink-0" data-docker-actions>
+            <button type="button" class="docker-container-action-button" data-docker-action="start" title="Start container" aria-label="Start {{ .Name }}">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M12.6 6.4 5.6 2.4A.75.75 0 0 0 4.5 3.05v7.9a.75.75 0 0 0 1.1.65l7-4a.75.75 0 0 0 0-1.3Z"/>
+                </svg>
+            </button>
+            <button type="button" class="docker-container-action-button" data-docker-action="stop" title="Stop container" aria-label="Stop {{ .Name }}">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <rect x="4" y="4" width="8" height="8" rx="1"/>
+                </svg>
+            </button>
+            <button type="button" class="docker-container-action-button" data-docker-action="restart" title="Restart container" aria-label="Restart {{ .Name }}">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.55 2.9.75.75 0 1 1 1.36-.63A6.5 6.5 0 1 1 8 1.5v1.7L5.65.85A.75.75 0 0 1 6.4 0h3.2a.75.75 0 0 1 .75.75v3.2L8 3Z" clip-rule="evenodd"/>
+                </svg>
+            </button>
+        </div>
+        {{- end }}
 
         <div class="visually-hidden" aria-label="{{ .StateText }}"></div>
     </li>

@@ -655,6 +655,13 @@ async function setupTodos() {
     }
 }
 
+async function setupDockerContainerWidgets() {
+    if (document.getElementsByClassName("docker-container-actions").length == 0) return;
+
+    const dockerContainers = await import ('./docker-containers.js');
+    dockerContainers.default();
+}
+
 function setupTruncatedElementTitles() {
     const elements = document.querySelectorAll(".text-truncate, .single-line-titles .title, .text-truncate-2-lines, .text-truncate-3-lines");
 
@@ -767,6 +774,7 @@ async function setupPage() {
         setupClocks()
         await setupCalendars();
         await setupTodos();
+        await setupDockerContainerWidgets();
         setupCarousels();
         setupSearchBoxes();
         setupCollapsibleLists();

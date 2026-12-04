@@ -2253,6 +2253,8 @@ If any of the child containers are down, their status will propagate up to the p
 | sock-path | string | no | /var/run/docker.sock |
 | category | string | no | |
 | running-only | boolean | no | false |
+| enable-actions | boolean | no | false |
+| read-only | boolean | no | false |
 
 ##### `hide-by-default`
 Whether to hide the containers by default. If set to `true` you'll have to manually add a `glance.hide: false` label to each container you want to display. By default all containers will be shown and if you want to hide a specific container you can add a `glance.hide: true` label.
@@ -2316,6 +2318,22 @@ Then you can use the `category` property to filter the containers:
 
 ##### `running-only`
 Whether to only show running containers. If set to `true` only containers that are currently running will be displayed. If set to `false` all containers will be displayed regardless of their state.
+
+##### `enable-actions`
+Whether to display start, stop and restart buttons for the containers listed in the widget's `containers` configuration. Defaults to `false`, so the widget stays read-only unless you explicitly opt in.
+
+Actions are only available when the widget talks to a local Docker socket. Remote sources (`tcp://`, `http://`, `https://`) keep displaying the containers but never expose control entry points, and enabling this property together with a remote socket fails config validation. The displayed name is never used as the command target: each request is re-validated on the server against the container's Docker ID and the widget's configuration, so containers discovered through labels alone cannot be controlled.
+
+```yaml
+- type: docker-containers
+  enable-actions: true
+  containers:
+    jellyfin:
+      name: Jellyfin
+```
+
+##### `read-only`
+Forces the widget into a read-only mode even if `enable-actions` is set to `true`. Useful when the same configuration is deployed in environments where the Docker socket must not receive write commands. Setting both `read-only: true` and `enable-actions: true` fails config validation.
 
 #### Labels
 | Name | Description |

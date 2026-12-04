@@ -24,3 +24,62 @@
     width: 2rem;
     height: 2rem;
 }
+
+.docker-container-actions {
+    display: flex;
+    gap: 0.4rem;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.docker-container:hover .docker-container-actions,
+.docker-container:focus-within .docker-container-actions {
+    opacity: 1;
+}
+
+.docker-container-action-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    padding: 0;
+    border: none;
+    border-radius: var(--border-radius);
+    background: var(--color-widget-background-highlight);
+    color: var(--color-text-base);
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.docker-container-action-button svg {
+    width: 1.2rem;
+    height: 1.2rem;
+    pointer-events: none;
+}
+
+.docker-container-action-button:hover {
+    background: var(--color-primary);
+    color: var(--color-background);
+}
+
+.docker-container-action-button:disabled,
+.docker-action-in-flight .docker-container-action-button {
+    cursor: default;
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.docker-action-in-flight .docker-container-actions {
+    opacity: 1;
+}
+
+.docker-action-failed .docker-container-action-button {
+    color: var(--color-negative);
+}
+
+@media (hover: none) {
+    .docker-container-actions {
+        opacity: 1;
+    }
+}
