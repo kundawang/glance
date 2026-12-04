@@ -39,6 +39,11 @@ type config struct {
 	Auth struct {
 		SecretKey string           `yaml:"secret-key"`
 		Users     map[string]*user `yaml:"users"`
+		// BasicAuth holds dedicated, revocable credentials that can only be used
+		// with HTTP Basic authentication over HTTPS to access the same read-only
+		// pages as a logged-in user. They cannot be used with the login form and
+		// never grant access to any non-read-only endpoint.
+		BasicAuth map[string]*user `yaml:"basic-auth"`
 	} `yaml:"auth"`
 
 	Document struct {
@@ -453,8 +458,8 @@ func isConfigStateValid(config *config) error {
 		return fmt.Errorf("no pages configured")
 	}
 
-	if len(config.Auth.Users) > 0 && config.Auth.SecretKey == "" {
-		return fmt.Errorf("secret-key must be set when users are configured")
+	if (len(config.Auth.Users) > 0 || len(config.Auth.BasicAuth) > 0) && config.Auth.SecretKey == "" {
+		return fmt.Errorf("secret-key must be set when users or basic-auth credentials are configured")
 	}
 
 	for username := range config.Auth.Users {
@@ -474,6 +479,36 @@ func isConfigStateValid(config *config) error {
 			}
 		} else if len(user.Password) < 6 {
 			return fmt.Errorf("the password for %s must be at least 6 characters", username)
+		}
+	}
+
+	// Basic auth credentials are validated with the same rules as interactive
+	// users, and their usernames must not collide so that the two credential
+	// channels can never be confused with one another.
+	for username := range config.Auth.BasicAuth {
+		if username == "" {
+			return fmt.Errorf("basic-auth credential has no name")
+		}
+
+		if len(username) < 3 {
+			return errors.New("basic-auth usernames must be at least 3 characters")
+		}
+
+		if _, exists := config.Auth.Users[username]; exists {
+			return fmt.Errorf(
+				"basic-auth username %q already exists as a regular user, the two must not overlap",
+				username,
+			)
+		}
+
+		credential := config.Auth.BasicAuth[username]
+
+		if credential.Password == "" {
+			if credential.PasswordHashString == "" {
+				return fmt.Errorf("basic-auth credential %s must have a password or a password-hash set", username)
+			}
+		} else if len(credential.Password) < 6 {
+			return fmt.Errorf("the password for basic-auth credential %s must be at least 6 characters", username)
 		}
 	}
 

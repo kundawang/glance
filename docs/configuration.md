@@ -287,6 +287,45 @@ server:
 
 When set to `true`, Glance will use the `X-Forwarded-For` header to determine the original IP address of the request, so make sure that your reverse proxy is correctly configured to send that header.
 
+### Basic auth credentials for non-interactive devices
+
+Some devices, such as e-ink displays, only fetch the dashboard through plain HTTP requests and cannot fill in the login form. For those devices you can configure dedicated, revocable HTTP Basic auth credentials under `auth.basic-auth`:
+
+```yaml
+server:
+  proxied: true
+
+auth:
+  secret-key: # this must be set to a random value generated using the secret:make CLI command
+  users:
+    admin:
+      password: 123456
+  basic-auth:
+    eink-device:
+      password: device-password
+```
+
+The same `password-hash` property used by regular users is also supported:
+
+```yaml
+auth:
+  basic-auth:
+    eink-device:
+      password-hash: $2a$10$o6SXqiccI3DduP2dN4ADumuOeIHET6Q4bUMYZD6rT2Aqt6XQ3DyO.6
+```
+
+The channel is intentionally restricted:
+
+- Basic auth credentials are separate from the `users` entries and usernames cannot overlap between the two groups. They cannot be used with the login form, and regular user credentials cannot be used through the Basic auth channel.
+- They only grant the same read-only access an authenticated viewer has to the dashboard pages and their content. State-changing endpoints such as `POST /api/set-theme` and the login endpoint always reject requests authenticated exclusively through Basic auth, even when the credentials are valid.
+- They are only accepted over HTTPS. Glance itself does not terminate TLS, so you must serve it through a reverse proxy configured to send the `X-Forwarded-Proto: https` header and set `server.proxied` to `true`. Requests over plain HTTP are treated as unauthenticated regardless of the credentials supplied.
+- Revoking a credential is done by removing its entry from `basic-auth` and saving the config. The change takes effect on the automatic config reload without restarting the server, and interactive user sessions are not affected.
+
+When a protected page content request is unauthorized over HTTPS, Glance responds with a `401 Unauthorized` and a `WWW-Authenticate: Basic` header. HTML page requests keep redirecting to the login page so that browser-based access is unchanged.
+
+> [!WARNING]
+> Basic auth sends the password with every request, which is why the channel is refused over plain HTTP. Only enable it behind a reverse proxy that enforces HTTPS, and use a unique password that is not reused anywhere else.
+
 ## Server
 Server configuration is done through a top level `server` property. Example:
 

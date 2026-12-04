@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -23,6 +24,13 @@ import (
 const AUTH_SESSION_COOKIE_NAME = "session_token"
 const AUTH_RATE_LIMIT_WINDOW = 5 * time.Minute
 const AUTH_RATE_LIMIT_MAX_ATTEMPTS = 5
+
+// Limits for credentials supplied through the Basic auth channel. They mirror
+// the limits of the interactive login form and bound the bcrypt work per
+// request as well as the size of data read out of the Authorization header.
+const AUTH_BASIC_USERNAME_MAX_LENGTH = 50
+const AUTH_BASIC_PASSWORD_MAX_LENGTH = 100
+const AUTH_BASIC_SCHEME = "Basic "
 
 const AUTH_TOKEN_SECRET_LENGTH = 32
 const AUTH_USERNAME_HASH_LENGTH = 32
@@ -247,8 +255,111 @@ func (a *application) handleAuthenticationAttempt(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusOK)
 }
 
+// makeDummyBcryptHash creates a bcrypt hash of a random password that is never
+// accepted by any authentication flow. It is used to make sure verification
+// takes the same amount of time whether or not the supplied username exists.
+func makeDummyBcryptHash() ([]byte, error) {
+	password := make([]byte, 32)
+	if _, err := rand.Read(password); err != nil {
+		return nil, err
+	}
+
+	return bcrypt.GenerateFromPassword(password, bcrypt.DefaultCost)
+}
+
+// requestIsSecure reports whether the request reached the server over HTTPS.
+// Glance itself only serves plain HTTP and expects TLS to be terminated by a
+// reverse proxy, so when running behind one the X-Forwarded-Proto header is the
+// only trustworthy signal and it is honored exclusively when the operator has
+// explicitly enabled the proxied mode. Without a proxy, direct TLS would show
+// up as a non-nil TLS state on the request.
+func (a *application) requestIsSecure(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+
+	return a.Config.Server.Proxied &&
+		strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))) == "https"
+}
+
+// parseBasicAuthCredentials extracts and decodes the credentials from an
+// Authorization header following RFC 7617. Unlike http.Request.BasicAuth it
+// never returns the values through any other channel than the direct return
+// values and treats every malformed header as "no credentials".
+func parseBasicAuthCredentials(header string) (username, password string, ok bool) {
+	if len(header) < len(AUTH_BASIC_SCHEME) ||
+		subtle.ConstantTimeCompare(
+			[]byte(strings.ToLower(header[:len(AUTH_BASIC_SCHEME)])),
+			[]byte(strings.ToLower(AUTH_BASIC_SCHEME)),
+		) != 1 {
+		return "", "", false
+	}
+
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(header[len(AUTH_BASIC_SCHEME):]))
+	if err != nil {
+		return "", "", false
+	}
+
+	username, password, ok = strings.Cut(string(decoded), ":")
+	if !ok || username == "" {
+		return "", "", false
+	}
+
+	return username, password, true
+}
+
+// isAuthorizedWithBasicAuth validates credentials sent through the HTTP Basic
+// auth channel. The channel is intentionally narrow:
+//   - it is only available when basic-auth credentials are configured;
+//   - it is only accepted over HTTPS (see requestIsSecure);
+//   - it only verifies dedicated basic-auth credentials, never regular users,
+//     so the two channels cannot be used as a fallback for one another;
+//   - it only grants the existing read-only viewing permission because the
+//     call sites that perform this check are the page and page-content routes.
+//
+// No information from the Authorization header is ever logged.
+func (a *application) isAuthorizedWithBasicAuth(r *http.Request) bool {
+	if !a.basicAuthEnabled || !a.requestIsSecure(r) {
+		return false
+	}
+
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return false
+	}
+
+	username, password, ok := parseBasicAuthCredentials(header)
+	if !ok {
+		return false
+	}
+
+	if len(username) > AUTH_BASIC_USERNAME_MAX_LENGTH || len(password) > AUTH_BASIC_PASSWORD_MAX_LENGTH {
+		return false
+	}
+
+	credential, exists := a.basicAuthCredentials[username]
+	hash := a.basicAuthDummyHash
+	if exists {
+		hash = credential.PasswordHash
+	}
+
+	// A bcrypt comparison always runs, even for unknown usernames, so that
+	// response timing does not reveal whether a username is configured.
+	if err := bcrypt.CompareHashAndPassword(hash, []byte(password)); err != nil {
+		return false
+	}
+
+	// Only treat the comparison as successful when the username actually
+	// exists; the dummy hash comparison above exists purely for timing parity.
+	return exists
+}
+
 func (a *application) isAuthorized(w http.ResponseWriter, r *http.Request) bool {
 	if !a.RequiresAuth {
+		return true
+	}
+
+	if a.isAuthorizedWithBasicAuth(r) {
 		return true
 	}
 
@@ -295,11 +406,36 @@ func (a *application) handleUnauthorizedResponse(w http.ResponseWriter, r *http.
 	case redirectToLogin:
 		http.Redirect(w, r, a.Config.Server.BaseURL+"/login", http.StatusSeeOther)
 	case showUnauthorizedJSON:
+		// Announce the Basic auth channel when it is available over a secure
+		// connection. Missing, invalid and expired credentials all end up here,
+		// so the response (status, headers and body) stays identical for all
+		// three failure cases.
+		if a.basicAuthEnabled && a.requestIsSecure(r) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Glance"`)
+		}
+
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error": "Unauthorized"}`))
 	}
 
 	return true
+}
+
+// rejectBasicAuthRequests wraps a handler that must remain inaccessible through
+// the Basic auth channel even though the same request may still authenticate
+// through a regular session. A valid Basic credential is answered with the
+// same 401 an unauthenticated request would get, never with the handler's own
+// response, so the channel cannot be used to reach write or login endpoints.
+func (a *application) rejectBasicAuthRequests(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.isAuthorizedWithBasicAuth(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error": "Unauthorized"}`))
+			return
+		}
+
+		next(w, r)
+	}
 }
 
 // Maybe this should be a POST request instead?

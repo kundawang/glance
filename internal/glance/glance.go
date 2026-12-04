@@ -42,6 +42,11 @@ type application struct {
 	usernameHashToUsername map[string]string
 	authAttemptsMu         sync.Mutex
 	failedAuthAttempts     map[string]*failedAuthAttempt
+
+	// Credentials accepted only through the HTTPS-only HTTP Basic auth channel.
+	basicAuthCredentials map[string]*user
+	basicAuthDummyHash   []byte
+	basicAuthEnabled     bool
 }
 
 func newApplication(c *config) (*application, error) {
@@ -58,7 +63,7 @@ func newApplication(c *config) (*application, error) {
 	// Init auth
 	//
 
-	if len(config.Auth.Users) > 0 {
+	if len(config.Auth.Users) > 0 || len(config.Auth.BasicAuth) > 0 {
 		secretBytes, err := base64.StdEncoding.DecodeString(config.Auth.SecretKey)
 		if err != nil {
 			return nil, fmt.Errorf("decoding secret-key: %v", err)
@@ -95,6 +100,37 @@ func newApplication(c *config) (*application, error) {
 		}
 
 		app.authSecretKey = secretBytes
+
+		if len(config.Auth.BasicAuth) > 0 {
+			app.basicAuthCredentials = make(map[string]*user, len(config.Auth.BasicAuth))
+
+			for username, credential := range config.Auth.BasicAuth {
+				if credential.PasswordHashString != "" {
+					credential.PasswordHash = []byte(credential.PasswordHashString)
+					credential.PasswordHashString = ""
+				} else {
+					hashedPassword, err := bcrypt.GenerateFromPassword([]byte(credential.Password), bcrypt.DefaultCost)
+					if err != nil {
+						return nil, fmt.Errorf("hashing password for basic-auth credential %s: %v", username, err)
+					}
+
+					credential.Password = ""
+					credential.PasswordHash = hashedPassword
+				}
+
+				app.basicAuthCredentials[username] = credential
+			}
+
+			// A hash of a random, never-accepted password. Comparing against it
+			// when an unknown username is supplied keeps verification time
+			// uniform so that valid usernames cannot be discovered by timing.
+			app.basicAuthDummyHash, err = makeDummyBcryptHash()
+			if err != nil {
+				return nil, fmt.Errorf("generating dummy password hash: %v", err)
+			}
+
+			app.basicAuthEnabled = true
+		}
 	}
 
 	//
@@ -442,7 +478,7 @@ func (a *application) VersionedAssetPath(asset string) string {
 		"?v=" + strconv.FormatInt(a.CreatedAt.Unix(), 10)
 }
 
-func (a *application) server() (func() error, func() error) {
+func (a *application) buildRouter() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", a.handlePageRequest)
@@ -451,7 +487,10 @@ func (a *application) server() (func() error, func() error) {
 	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
 
 	if !a.Config.Theme.DisablePicker {
-		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
+		// This is the only state-changing endpoint besides the login flow. A
+		// request authenticated exclusively through the Basic auth channel must
+		// not reach it: the channel is read-only by design.
+		mux.HandleFunc("POST /api/set-theme/{key}", a.rejectBasicAuthRequests(a.handleThemeChangeRequest))
 	}
 
 	mux.HandleFunc("/api/widgets/{widget}/{path...}", a.handleWidgetRequest)
@@ -462,7 +501,9 @@ func (a *application) server() (func() error, func() error) {
 	if a.RequiresAuth {
 		mux.HandleFunc("GET /login", a.handleLoginPageRequest)
 		mux.HandleFunc("GET /logout", a.handleLogoutRequest)
-		mux.HandleFunc("POST /api/authenticate", a.handleAuthenticationAttempt)
+		// The interactive login form only accepts credentials sent through its
+		// JSON body. Basic auth credentials must never be accepted here.
+		mux.HandleFunc("POST /api/authenticate", a.rejectBasicAuthRequests(a.handleAuthenticationAttempt))
 	}
 
 	mux.Handle(
@@ -490,11 +531,20 @@ func (a *application) server() (func() error, func() error) {
 		w.Write(a.parsedManifest)
 	})
 
+	if a.Config.Server.AssetsPath != "" {
+		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
+		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
+	}
+
+	return mux
+}
+
+func (a *application) server() (func() error, func() error) {
+	mux := a.buildRouter()
+
 	var absAssetsPath string
 	if a.Config.Server.AssetsPath != "" {
 		absAssetsPath, _ = filepath.Abs(a.Config.Server.AssetsPath)
-		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
-		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
 	}
 
 	server := http.Server{
