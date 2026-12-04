@@ -153,3 +153,32 @@
     border: none;
     cursor: pointer;
 }
+
+.login-divider {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 2.5rem;
+    color: var(--color-text-subdue);
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+}
+
+.login-divider::before,
+.login-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--color-separator);
+}
+
+.oidc-login-button {
+    text-decoration: none;
+    margin-top: 1.5rem;
+}
+
+.oidc-login-button .oidc-login-label {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}

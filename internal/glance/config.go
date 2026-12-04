@@ -39,6 +39,7 @@ type config struct {
 	Auth struct {
 		SecretKey string           `yaml:"secret-key"`
 		Users     map[string]*user `yaml:"users"`
+		OIDC      *oidcConfig      `yaml:"oidc"`
 	} `yaml:"auth"`
 
 	Document struct {
@@ -65,6 +66,10 @@ type config struct {
 		AppBackgroundColor string        `yaml:"app-background-color"`
 	} `yaml:"branding"`
 
+	// OIDC is an optional top-level alias for auth.oidc; auth.oidc takes
+	// precedence when both are present.
+	OIDC *oidcConfig `yaml:"oidc"`
+
 	Pages []page `yaml:"pages"`
 }
 
@@ -72,6 +77,13 @@ type user struct {
 	Password           string `yaml:"password"`
 	PasswordHashString string `yaml:"password-hash"`
 	PasswordHash       []byte `yaml:"-"`
+
+	// Email is optional and only used, when OIDC is configured, to verify that
+	// the email claim of the OIDC identity bound to this user matches.
+	Email string `yaml:"email"`
+	// OIDCSubject binds this local account to a stable OIDC subject ("sub")
+	// issued by the configured identity provider.
+	OIDCSubject string `yaml:"oidc-subject"`
 }
 
 type page struct {
@@ -103,6 +115,12 @@ func newConfigFromYAML(contents []byte) (*config, error) {
 	err = yaml.Unmarshal(contents, config)
 	if err != nil {
 		return nil, err
+	}
+
+	// Accept a top-level `oidc` section as a shorthand for `auth.oidc`.
+	// An explicit auth.oidc takes precedence.
+	if config.Auth.OIDC == nil && config.OIDC != nil {
+		config.Auth.OIDC = config.OIDC
 	}
 
 	if err = isConfigStateValid(config); err != nil {
@@ -453,8 +471,14 @@ func isConfigStateValid(config *config) error {
 		return fmt.Errorf("no pages configured")
 	}
 
-	if len(config.Auth.Users) > 0 && config.Auth.SecretKey == "" {
-		return fmt.Errorf("secret-key must be set when users are configured")
+	authConfigured := len(config.Auth.Users) > 0 || config.Auth.OIDC != nil
+
+	if authConfigured && config.Auth.SecretKey == "" {
+		return fmt.Errorf("secret-key must be set when authentication is configured")
+	}
+
+	if err := validateOIDCConfig(config.Auth.OIDC, config.Auth.Users); err != nil {
+		return err
 	}
 
 	for username := range config.Auth.Users {
@@ -468,12 +492,19 @@ func isConfigStateValid(config *config) error {
 
 		user := config.Auth.Users[username]
 
-		if user.Password == "" {
-			if user.PasswordHashString == "" {
-				return fmt.Errorf("user %s must have a password or a password-hash set", username)
+		switch {
+		case user.Password != "":
+			if len(user.Password) < 6 {
+				return fmt.Errorf("the password for %s must be at least 6 characters", username)
 			}
-		} else if len(user.Password) < 6 {
-			return fmt.Errorf("the password for %s must be at least 6 characters", username)
+		case user.PasswordHashString != "":
+			// A pre-hashed password is provided.
+		default:
+			// No local credential: this is only allowed for an account that is
+			// reachable through an OIDC subject binding (OIDC-only account).
+			if config.Auth.OIDC == nil || !config.Auth.OIDC.isBoundUser(username, user) {
+				return fmt.Errorf("user %s must have a password, a password-hash or an OIDC binding", username)
+			}
 		}
 	}
 

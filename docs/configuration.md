@@ -287,6 +287,86 @@ server:
 
 When set to `true`, Glance will use the `X-Forwarded-For` header to determine the original IP address of the request, so make sure that your reverse proxy is correctly configured to send that header.
 
+### OpenID Connect (OIDC) single sign-on
+
+In addition to username and password, Glance can optionally authenticate users through an external OpenID Connect identity provider (such as Keycloak, Authentik, Authelia, Google Workspace or Microsoft Entra ID) using the authorization code flow. The local username/password form stays enabled, and instances without an `auth.oidc` section behave exactly as before.
+
+OIDC login binds the provider's **stable subject** (`sub` claim) to an existing local Glance user. The `auth.secret-key` must be set because Glance issues its normal session token after a successful OIDC login. Example:
+
+```yaml
+auth:
+  secret-key: # generated with `glance secret:make`
+  users:
+    alice:
+      password: 123456
+      # Optional: when set, the email claim of the OIDC identity bound to
+      # this user must match it.
+      email: alice@example.com
+      # Optional alternative to the auth.oidc.subjects mapping below.
+      oidc-subject: "f8f2b1a0-1234-4abc-9d2e-0a1b2c3d4e5f"
+    bob:
+      password: 123456
+  oidc:
+    # The issuer identifier of the provider. The issuer claim in the
+    # discovery document and ID tokens must match this value.
+    issuer-url: https://idp.example.com/realms/company
+    client-id: glance
+    # Secrets can also be provided through config variable substitution,
+    # e.g. client-secret: ${OIDC_CLIENT_SECRET}
+    client-secret: your-client-secret
+    # Shown on the login button, e.g. "Company SSO".
+    provider-name: Company SSO
+    # Optional. Defaults to <external base URL>/api/auth/oidc/callback.
+    # This exact URL must be registered as a redirect URI with the provider.
+    redirect-uri: https://glance.example.com/api/auth/oidc/callback
+    # Defaults to ["openid", "email", "profile"]; "openid" is always added.
+    scopes: [openid, email, profile]
+    # Stable OIDC subject -> local Glance username bindings. This is the
+    # authoritative account-linking mechanism.
+    subjects:
+      "f8f2b1a0-1234-4abc-9d2e-0a1b2c3d4e5f": alice
+      "9c1d2e3f-4567-8ghi-9jkl-0m1n2o3p4q5r": bob
+    # Inverse convenience mapping (local username -> OIDC subject),
+    # equivalent to the subjects map above.
+    users:
+      alice: "f8f2b1a0-1234-4abc-9d2e-0a1b2c3d4e5f"
+```
+
+The OIDC endpoints are:
+
+- `GET /login/oidc` — starts the flow and redirects to the provider's authorize endpoint.
+- `GET /api/auth/oidc/callback` — receives the authorization code and completes login.
+
+#### How account binding works
+
+Login is resolved strictly from the verified `(issuer, sub)` pair via one of the binding declarations (`auth.oidc.subjects`, `auth.oidc.users`, or `auth.users.<name>.oidc-subject`). An email address is **never** used to look up or create a Glance account. Consequently, an ID token that carries the same email as an existing local account but a different `sub` that is not bound to that account is rejected and cannot take over the existing account. When the local user has an `email` configured, the verified token email must additionally match it.
+
+During the flow Glance verifies:
+
+- the OpenID discovery document at `<issuer>/.well-known/openid-configuration` and that its `issuer` matches `auth.oidc.issuer-url` and that the required endpoints are present;
+- the ID token signature against the provider's JWKS (`RS256`, `RS384` or `RS512`, with key rotation refresh on an unknown `kid`);
+- the `iss`, `aud` (must contain `client-id`), `exp`/`nbf` claims and the `nonce`;
+- the `state` parameter, which is generated per login attempt, stored server-side for 10 minutes and consumed exactly once, so a replayed callback is rejected.
+
+After verification and binding succeed, Glance creates the same signed `session_token` cookie used by password login. Logout (`/logout`) clears that cookie and session expiry/renewal follows the existing 14-day session boundary, so no separate OIDC session state is kept. Failed OIDC logins redirect back to `/login?oidc_error=<code>` with a generic error message and never set a session cookie.
+
+If Glance is served behind a reverse proxy under a path prefix, set `server.proxied: true` and `server.base-url` to the external prefix (for example `/glance`). When `redirect-uri` is omitted it is derived from the request host plus `server.base-url`; if the proxy strips the prefix before forwarding, set `redirect-uri` explicitly to the externally reachable callback URL.
+
+##### `auth.oidc` properties
+
+| Name | Type | Required | Default |
+| ---- | ---- | -------- | ------- |
+| issuer-url | string | yes |  |
+| client-id | string | yes |  |
+| client-secret | string | no |  |
+| redirect-uri | string | no | derived from request and `server.base-url` |
+| scopes | string[] | no | `[openid, email, profile]` |
+| provider-name | string | no | issuer host |
+| subjects | map[string]string | no* |  |
+| users | map[string]string | no* |  |
+
+\* At least one subject binding must be provided through `subjects`, `users`, or a user's `oidc-subject`. Every binding target must be an existing user in `auth.users`.
+
 ## Server
 Server configuration is done through a top level `server` property. Example:
 

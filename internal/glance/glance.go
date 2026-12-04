@@ -42,6 +42,13 @@ type application struct {
 	usernameHashToUsername map[string]string
 	authAttemptsMu         sync.Mutex
 	failedAuthAttempts     map[string]*failedAuthAttempt
+
+	// OIDC authorization code login (optional). When oidc is nil the instance
+	// behaves exactly as before and only username/password login is available.
+	oidc              *oidcClient
+	oidcSubjectToUser map[string]string
+	oidcPendingMu     sync.Mutex
+	oidcPending       map[string]*pendingOIDCFlow
 }
 
 func newApplication(c *config) (*application, error) {
@@ -58,7 +65,7 @@ func newApplication(c *config) (*application, error) {
 	// Init auth
 	//
 
-	if len(config.Auth.Users) > 0 {
+	if len(config.Auth.Users) > 0 || config.Auth.OIDC != nil {
 		secretBytes, err := base64.StdEncoding.DecodeString(config.Auth.SecretKey)
 		if err != nil {
 			return nil, fmt.Errorf("decoding secret-key: %v", err)
@@ -83,7 +90,7 @@ func newApplication(c *config) (*application, error) {
 			if user.PasswordHashString != "" {
 				user.PasswordHash = []byte(user.PasswordHashString)
 				user.PasswordHashString = ""
-			} else {
+			} else if user.Password != "" {
 				hashedPassword, err := bcrypt.GenerateFromPassword([]byte(user.Password), bcrypt.DefaultCost)
 				if err != nil {
 					return nil, fmt.Errorf("hashing password for user %s: %v", username, err)
@@ -95,6 +102,30 @@ func newApplication(c *config) (*application, error) {
 		}
 
 		app.authSecretKey = secretBytes
+
+		//
+		// Init OIDC (optional authorization code login)
+		//
+
+		if config.Auth.OIDC != nil {
+			oidcCfg := config.Auth.OIDC
+			oidcCfg.normalize()
+
+			bindings, err := oidcCfg.bindingMap(config.Auth.Users)
+			if err != nil {
+				return nil, fmt.Errorf("invalid auth.oidc configuration: %v", err)
+			}
+
+			for subject, username := range bindings {
+				if _, exists := config.Auth.Users[username]; !exists {
+					return nil, fmt.Errorf("auth.oidc subject %q is bound to unknown user %q", subject, username)
+				}
+			}
+
+			app.oidcSubjectToUser = bindings
+			app.oidcPending = make(map[string]*pendingOIDCFlow)
+			app.oidc = newOIDCClient(oidcCfg)
+		}
 	}
 
 	//
@@ -282,9 +313,10 @@ type templateRequestData struct {
 }
 
 type templateData struct {
-	App     *application
-	Page    *page
-	Request templateRequestData
+	App        *application
+	Page       *page
+	Request    templateRequestData
+	LoginError string
 }
 
 func (a *application) populateTemplateRequestData(data *templateRequestData, r *http.Request) {
@@ -442,7 +474,14 @@ func (a *application) VersionedAssetPath(asset string) string {
 		"?v=" + strconv.FormatInt(a.CreatedAt.Unix(), 10)
 }
 
-func (a *application) server() (func() error, func() error) {
+func (a *application) httpHandler() http.Handler {
+	return a.newServeMux()
+}
+
+// newServeMux builds the HTTP router. It is separate from server() so that
+// tests can exercise the full routing stack with httptest without binding a
+// TCP port from the config.
+func (a *application) newServeMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", a.handlePageRequest)
@@ -463,6 +502,17 @@ func (a *application) server() (func() error, func() error) {
 		mux.HandleFunc("GET /login", a.handleLoginPageRequest)
 		mux.HandleFunc("GET /logout", a.handleLogoutRequest)
 		mux.HandleFunc("POST /api/authenticate", a.handleAuthenticationAttempt)
+	}
+
+	if a.oidc != nil {
+		mux.HandleFunc("GET "+OIDCLoginPath, a.handleOIDCLoginStart)
+		mux.HandleFunc("GET "+oidcLoginPathAliasA, a.handleOIDCLoginStart)
+		mux.HandleFunc("GET "+oidcLoginPathAliasB, a.handleOIDCLoginStart)
+		mux.HandleFunc("GET /api/auth/oidc/login", a.handleOIDCLoginStart)
+
+		mux.HandleFunc("GET "+OIDCCallbackPath, a.handleOIDCCallback)
+		mux.HandleFunc("GET "+oidcCallbackPathAliasA, a.handleOIDCCallback)
+		mux.HandleFunc("GET "+oidcCallbackPathAliasB, a.handleOIDCCallback)
 	}
 
 	mux.Handle(
@@ -490,11 +540,20 @@ func (a *application) server() (func() error, func() error) {
 		w.Write(a.parsedManifest)
 	})
 
+	if a.Config.Server.AssetsPath != "" {
+		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
+		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
+	}
+
+	return mux
+}
+
+func (a *application) server() (func() error, func() error) {
+	mux := a.newServeMux()
+
 	var absAssetsPath string
 	if a.Config.Server.AssetsPath != "" {
 		absAssetsPath, _ = filepath.Abs(a.Config.Server.AssetsPath)
-		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
-		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
 	}
 
 	server := http.Server{

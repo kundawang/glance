@@ -331,6 +331,14 @@ func (a *application) handleLoginPageRequest(w http.ResponseWriter, r *http.Requ
 	}
 	a.populateTemplateRequestData(&data.Request, r)
 
+	if errorCode := r.URL.Query().Get("oidc_error"); errorCode != "" {
+		if message, ok := oidcErrorMessages[errorCode]; ok {
+			data.LoginError = message
+		} else {
+			data.LoginError = oidcErrorMessages[oidcErrorConfig]
+		}
+	}
+
 	var responseBytes bytes.Buffer
 	err := loginPageTemplate.Execute(&responseBytes, data)
 	if err != nil {
