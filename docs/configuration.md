@@ -2061,6 +2061,19 @@ Example:
     - dockerhub:gotify/server
 ```
 
+To read releases from a self-hosted GitLab instance, set `gitlab-url` to the trusted instance base and provide a server-side `gitlab-token`. Every `gitlab:` repository in the widget is then read from that single base:
+
+```yaml
+- type: releases
+  gitlab-url: https://gitlab.example.com
+  gitlab-token: ${GITLAB_TOKEN}
+  repositories:
+    - gitlab:team/infra
+    - gitlab:team/backend
+```
+
+The token is sent only in the `PRIVATE-TOKEN` request header (never in the URL, the rendered page, logs or card links). It is also stripped when the server responds with a redirect. Prefer the `${GITLAB_TOKEN}` environment variable syntax so the token is not stored in `glance.yml`. Without a token, public projects on the instance can still be read; a `401`/`403` response (missing or invalid token, or a private project) is shown as a widget error rather than as an empty release list.
+
 Preview:
 
 ![](images/releases-widget-preview.png)
@@ -2073,6 +2086,7 @@ Preview:
 | show-source-icon | boolean | no | false |  |
 | token | string | no | |
 | gitlab-token | string | no | |
+| gitlab-url | string | no | `https://gitlab.com` |
 | limit | integer | no | 10 |
 | collapse-after | integer | no | 5 |
 
@@ -2105,7 +2119,7 @@ repositories:
 
 To include prereleases you can specify the repository as an object and use the `include-prereleases` property:
 
-**Note: This feature is currently only available for GitHub repositories.**
+**Note: For GitHub this uses the repository's prerelease flag. For GitLab, prereleases are detected from the tag name (for example tags containing `-alpha`, `-beta`, `-rc`, `-preview` or `-dev`). Other sources currently ignore this property.**
 
 ```yaml
 repositories:
@@ -2142,7 +2156,12 @@ and then use it in your `glance.yml` like this:
 This way you can safely check your `glance.yml` in version control without exposing the token.
 
 ##### `gitlab-token`
-Same as the above but used when fetching GitLab releases.
+Same as the above but used when fetching GitLab releases. The token is sent as the `PRIVATE-TOKEN` header and is never written to the rendered page, logs or release links. It can be provided through an environment variable with `${GITLAB_TOKEN}`.
+
+##### `gitlab-url`
+The base URL of the single trusted GitLab instance used for every `gitlab:` repository in the widget. When omitted, `https://gitlab.com` is used. Set it to your self-hosted instance (for example `https://gitlab.example.com`; a reverse-proxy path prefix such as `https://gitlab.example.com/gitlab` is also supported). Project paths containing slashes (including nested subgroups) are encoded automatically, and the widget pages through the releases list, filters prereleases according to `include-prereleases`, and uses ETag/Last-Modified conditional requests when its cache entry expires.
+
+A token is not required for public projects, but private projects or instances that require authentication need `gitlab-token`. A missing or invalid token (HTTP `401`/`403`) produces a visible widget error instead of an empty release list.
 
 ##### `limit`
 The maximum number of releases to show.

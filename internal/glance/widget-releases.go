@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -23,9 +22,15 @@ type releasesWidget struct {
 	Repositories   []*releaseRequest `yaml:"repositories"`
 	Token          string            `yaml:"token"`
 	GitLabToken    string            `yaml:"gitlab-token"`
+	GitLabURL      string            `yaml:"gitlab-url"`
+	GitLabBaseURL  string            `yaml:"gitlab-base-url"`
 	Limit          int               `yaml:"limit"`
 	CollapseAfter  int               `yaml:"collapse-after"`
 	ShowSourceIcon bool              `yaml:"show-source-icon"`
+
+	// gitLabBase is the normalized, trusted GitLab instance root derived from
+	// GitLabURL/GitLabBaseURL during initialize.
+	gitLabBase string `yaml:"-"`
 }
 
 func (widget *releasesWidget) initialize() error {
@@ -39,13 +44,27 @@ func (widget *releasesWidget) initialize() error {
 		widget.CollapseAfter = 5
 	}
 
+	baseURL, err := normalizeGitLabBaseURL(firstNonEmptyString(widget.GitLabURL, widget.GitLabBaseURL))
+	if err != nil {
+		return err
+	}
+	widget.gitLabBase = baseURL
+
 	for i := range widget.Repositories {
 		r := widget.Repositories[i]
 
-		if r.source == releaseSourceGithub && widget.Token != "" {
-			r.token = &widget.Token
-		} else if r.source == releaseSourceGitlab && widget.GitLabToken != "" {
-			r.token = &widget.GitLabToken
+		switch r.source {
+		case releaseSourceGithub:
+			if widget.Token != "" {
+				r.token = &widget.Token
+			}
+		case releaseSourceGitlab:
+			// Every gitlab: repository on this widget is read from the single
+			// configured trusted base (defaults to gitlab.com).
+			r.GitLabBaseURL = widget.gitLabBase
+			if widget.GitLabToken != "" {
+				r.token = &widget.GitLabToken
+			}
 		}
 	}
 
@@ -107,8 +126,9 @@ type releaseRequest struct {
 	IncludePreleases bool   `yaml:"include-prereleases"`
 	Repository       string `yaml:"repository"`
 
-	source releaseSource
-	token  *string
+	source        releaseSource
+	token         *string
+	GitLabBaseURL string `yaml:"-"`
 }
 
 func (r *releaseRequest) UnmarshalYAML(node *yaml.Node) error {
@@ -345,45 +365,6 @@ func fetchLatestDockerHubRelease(request *releaseRequest) (*appRelease, error) {
 		Name:         displayName,
 		Version:      tag.Name,
 		TimeReleased: parseRFC3339Time(tag.LastPushed),
-	}, nil
-}
-
-type gitlabReleaseResponseJson struct {
-	TagName    string `json:"tag_name"`
-	ReleasedAt string `json:"released_at"`
-	Links      struct {
-		Self string `json:"self"`
-	} `json:"_links"`
-}
-
-func fetchLatestGitLabRelease(request *releaseRequest) (*appRelease, error) {
-	httpRequest, err := http.NewRequest(
-		"GET",
-		fmt.Sprintf(
-			"https://gitlab.com/api/v4/projects/%s/releases/permalink/latest",
-			url.QueryEscape(request.Repository),
-		),
-		nil,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	if request.token != nil {
-		httpRequest.Header.Add("PRIVATE-TOKEN", *request.token)
-	}
-
-	response, err := decodeJsonFromRequest[gitlabReleaseResponseJson](defaultHTTPClient, httpRequest)
-	if err != nil {
-		return nil, err
-	}
-
-	return &appRelease{
-		Source:       releaseSourceGitlab,
-		Name:         request.Repository,
-		Version:      normalizeVersionFormat(response.TagName),
-		NotesUrl:     response.Links.Self,
-		TimeReleased: parseRFC3339Time(response.ReleasedAt),
 	}, nil
 }
 
