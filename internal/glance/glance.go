@@ -3,7 +3,9 @@ package glance
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net/http"
@@ -33,6 +35,10 @@ type application struct {
 	Config    config
 
 	parsedManifest []byte
+
+	// Read-only config API (server.config-api), disabled by default
+	parsedConfigAPI []byte
+	configAPIETag   string
 
 	slugToPage map[string]*page
 	widgetByID map[uint64]widget
@@ -226,6 +232,19 @@ func newApplication(c *config) (*application, error) {
 		return nil, fmt.Errorf("parsing manifest.json: %v", err)
 	}
 	app.parsedManifest = []byte(manifest)
+
+	if config.Server.ConfigAPI {
+		payload, err := app.buildConfigAPIPayload()
+		if err != nil {
+			return nil, fmt.Errorf("building config API payload: %v", err)
+		}
+
+		// Stable version identifier for conditional requests; changes as soon
+		// as the config changes since the payload is rebuilt on every reload
+		etagBytes := sha256.Sum256(payload)
+		app.configAPIETag = `"` + hex.EncodeToString(etagBytes[:16]) + `"`
+		app.parsedConfigAPI = payload
+	}
 
 	return app, nil
 }
@@ -442,13 +461,17 @@ func (a *application) VersionedAssetPath(asset string) string {
 		"?v=" + strconv.FormatInt(a.CreatedAt.Unix(), 10)
 }
 
-func (a *application) server() (func() error, func() error) {
+func (a *application) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", a.handlePageRequest)
 	mux.HandleFunc("GET /{page}", a.handlePageRequest)
 
 	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
+
+	if a.Config.Server.ConfigAPI {
+		mux.HandleFunc("GET /api/config", a.handleConfigAPIRequest)
+	}
 
 	if !a.Config.Theme.DisablePicker {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)
@@ -477,7 +500,6 @@ func (a *application) server() (func() error, func() error) {
 		"public, max-age=%d",
 		int(STATIC_ASSETS_CACHE_DURATION.Seconds()),
 	)
-
 	mux.HandleFunc(fmt.Sprintf("GET /static/%s/css/bundle.css", staticFSHash), func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Cache-Control", assetCacheControlValue)
 		w.Header().Add("Content-Type", "text/css; charset=utf-8")
@@ -490,11 +512,20 @@ func (a *application) server() (func() error, func() error) {
 		w.Write(a.parsedManifest)
 	})
 
+	if a.Config.Server.AssetsPath != "" {
+		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
+		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
+	}
+
+	return mux
+}
+
+func (a *application) server() (func() error, func() error) {
+	mux := a.mux()
+
 	var absAssetsPath string
 	if a.Config.Server.AssetsPath != "" {
 		absAssetsPath, _ = filepath.Abs(a.Config.Server.AssetsPath)
-		assetsFS := fileServerWithCache(http.Dir(a.Config.Server.AssetsPath), 2*time.Hour)
-		mux.Handle("/assets/{path...}", http.StripPrefix("/assets/", assetsFS))
 	}
 
 	server := http.Server{

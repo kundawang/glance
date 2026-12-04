@@ -305,6 +305,7 @@ server:
 | proxied | boolean | no | false |
 | base-url | string | no | |
 | assets-path | string | no |  |
+| config-api | boolean | no | false |
 
 #### `host`
 The address which the server will listen on. Setting it to `localhost` means that only the machine that the server is running on will be able to access the dashboard. By default it will listen on all interfaces.
@@ -357,6 +358,40 @@ To be able to point to an asset from your assets path, use the `/assets/` path l
 
 ```yaml
 icon: /assets/gitea-icon.png
+```
+
+#### `config-api`
+Set to `true` to enable the read-only config API at `GET /api/config`, which is disabled by default. It returns a sanitized JSON view of the parsed pages and widgets (titles, slugs, column layout, widget IDs, types and display options) so that external clients, such as native apps, can lay out and render widgets without scraping the HTML or reading the raw YAML config.
+
+The API uses the same session authentication as the dashboard: when `auth` is configured, requests without a valid session cookie receive a `401` response. Responses include an `ETag` header, so clients can send `If-None-Match` and receive a `304 Not Modified` when nothing has changed; the ETag changes as soon as the config is reloaded.
+
+Only display-related fields are exposed through an explicit allowlist. External service tokens, passwords, API keys, request headers, templates and server internal paths are never included in the response.
+
+Example response:
+
+```json
+{
+  "baseUrl": "",
+  "pages": [
+    {
+      "title": "Home",
+      "slug": "home",
+      "showMobileHeader": false,
+      "hideDesktopNavigation": false,
+      "centerVertically": false,
+      "primaryColumnIndex": 0,
+      "headWidgets": [],
+      "columns": [
+        {
+          "size": "full",
+          "widgets": [
+            {"id": 1, "type": "bookmarks", "title": "Bookmarks", "groups": []}
+          ]
+        }
+      ]
+    }
+  ]
+}
 ```
 
 ## Document

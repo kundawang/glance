@@ -34,6 +34,7 @@ type config struct {
 		Proxied    bool   `yaml:"proxied"`
 		AssetsPath string `yaml:"assets-path"`
 		BaseURL    string `yaml:"base-url"`
+		ConfigAPI  bool   `yaml:"config-api"`
 	} `yaml:"server"`
 
 	Auth struct {
