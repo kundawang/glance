@@ -1,0 +1,62 @@
+.alertmanager-severity {
+    flex-shrink: 0;
+    font-size: var(--font-size-h6);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--border-radius);
+    border: 1px solid var(--color-separator);
+    color: var(--color-text-base);
+}
+
+.alertmanager-severity-critical {
+    color: var(--color-negative);
+    border-color: var(--color-negative);
+}
+
+.alertmanager-severity-warning {
+    color: var(--color-primary);
+    border-color: var(--color-primary);
+}
+
+.alertmanager-severity-info {
+    color: var(--color-text-base);
+}
+
+.alertmanager-severity-none {
+    color: var(--color-text-subdue);
+}
+
+.alertmanager-occurrences {
+    flex-shrink: 0;
+    font-size: var(--font-size-h6);
+    color: var(--color-text-subdue);
+}
+
+.alertmanager-description {
+    margin-top: 0.3rem;
+    color: var(--color-text-paragraph);
+    font-size: var(--font-size-base);
+}
+
+.alertmanager-alert .list-horizontal-text {
+    margin-top: 0.4rem;
+}
+
+.alertmanager-stale-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.8rem;
+    padding: 0.8rem 1rem;
+    margin-bottom: 1.2rem;
+    border: 1px solid var(--color-negative);
+    border-radius: var(--border-radius);
+    background: hsla(0, 70%, 70%, 0.08);
+}
+
+.alertmanager-stale-icon {
+    width: 1.8rem;
+    height: 1.8rem;
+    flex-shrink: 0;
+    color: var(--color-negative);
+}

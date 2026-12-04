@@ -1,0 +1,50 @@
+{{ template "widget-base.html" . }}
+
+{{ define "widget-content" }}
+{{- if .Stale }}
+<div class="alertmanager-stale-banner">
+    <svg class="alertmanager-stale-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+        <path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 1 0 1 0-2 1 1 0 0 1 0 2Z" clip-rule="evenodd" />
+    </svg>
+    <div class="min-width-0">
+        <p class="size-h5 color-negative">Showing stale alerts</p>
+        <ul class="list-horizontal-text text-compact">
+            <li data-dynamic-relative-time="{{ .LastSuccessAt.Unix }}">{{ .LastSuccessAt.UTC.Format "2006-01-02 15:04:05 UTC" }}</li>
+            <li class="text-truncate" title="{{ .StaleError }}">{{ .StaleError }}</li>
+        </ul>
+    </div>
+</div>
+{{- end }}
+<ul class="list list-gap-14 collapsible-container" data-collapse-after="{{ .CollapseAfter }}">
+    {{- range .Alerts }}
+    <li class="alertmanager-alert">
+        <div class="flex items-center gap-10">
+            <span class="alertmanager-severity alertmanager-severity-{{ .Severity }}">{{ .Severity }}</span>
+            {{- if .URL }}
+            <a class="size-h4 block text-truncate color-highlight grow min-width-0" href="{{ .URL | safeURL }}" target="_blank" rel="noopener noreferrer">{{ .Summary }}</a>
+            {{- else }}
+            <span class="size-h4 block text-truncate color-highlight grow min-width-0">{{ .Summary }}</span>
+            {{- end }}
+            {{- if gt .Occurrences 1 }}
+            <span class="alertmanager-occurrences" title="Duplicate entries with the same fingerprint merged">×{{ .Occurrences }}</span>
+            {{- end }}
+        </div>
+        {{- if .Description }}
+        <p class="alertmanager-description text-truncate">{{ .Description }}</p>
+        {{- end }}
+        <ul class="list-horizontal-text text-compact">
+            <li {{ dynamicRelativeTimeAttrs .StartsAt }}></li>
+            <li class="shrink-0 text-truncate">{{ .Fingerprint }}</li>
+            {{- if .Silenced }}
+            <li class="shrink-0">silenced</li>
+            {{- end }}
+            {{- if .Inhibited }}
+            <li class="shrink-0">inhibited</li>
+            {{- end }}
+        </ul>
+    </li>
+    {{- else }}
+    <li>No firing alerts</li>
+    {{- end }}
+</ul>
+{{ end }}

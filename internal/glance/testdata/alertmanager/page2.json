@@ -1,0 +1,61 @@
+[
+  {
+    "annotations": {
+      "summary": "Certificate expires soon",
+      "description": "TLS certificate for api.example.com expires in 6 days"
+    },
+    "startsAt": "2026-12-04T10:15:00Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f4d4444444444444",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=probe_ssl_earliest_cert_expiry-time%28%29%3C86400*7",
+    "labels": {
+      "alertname": "CertExpiryWarning",
+      "instance": "https://api.example.com",
+      "severity": "warning"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": [],
+      "inhibitedBy": []
+    }
+  },
+  {
+    "annotations": {
+      "summary": "KubePodCrashLooping",
+      "description": "pod payments-api-7d9f6 in namespace default is crash looping"
+    },
+    "startsAt": "2026-12-04T09:09:12Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f2d2222222222222",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=rate%28kube_pod_container_status_restarts_total%5B5m%5D%29%3E0",
+    "labels": {
+      "alertname": "KubePodCrashLooping",
+      "namespace": "default",
+      "pod": "payments-api-7d9f6",
+      "severity": "critical"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": [],
+      "inhibitedBy": []
+    }
+  },
+  {
+    "annotations": {
+      "summary": "Watchdog",
+      "description": "Alertmanager watchdog heartbeat"
+    },
+    "startsAt": "2026-12-01T00:00:00Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f5d5555555555555",
+    "generatorURL": "javascript:alert(1)",
+    "labels": {
+      "alertname": "Watchdog"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": [],
+      "inhibitedBy": []
+    }
+  }
+]

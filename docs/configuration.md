@@ -38,6 +38,7 @@
   - [Calendar](#calendar)
   - [Calendar (legacy)](#calendar-legacy)
   - [ChangeDetection.io](#changedetectionio)
+  - [Alertmanager](#alertmanager)
   - [Clock](#clock)
   - [Markets](#markets)
   - [Twitch Channels](#twitch-channels)
@@ -2698,6 +2699,43 @@ By default all of the configured watches will be shown. Optionally, you can spec
       - 1abca041-6d4f-4554-aa19-809147f538d3
       - 705ed3e4-ea86-4d25-a064-822a6425be2c
 ```
+
+### Alertmanager
+Display a list of currently firing alerts from an [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) instance. Only firing alerts are shown, resolved alerts are excluded, and duplicate entries sharing the same fingerprint are merged into a single entry. If the API cannot be reached, the last successfully fetched list is kept on the page with a stale-data banner showing the timestamp of the last successful fetch and the encountered error.
+
+Example
+
+```yaml
+- type: alertmanager
+  instance-url: https://alertmanager.mydomain.com
+  token: ${ALERTMANAGER_TOKEN}
+  filter: severity="critical"
+```
+
+#### Properties
+
+| Name | Type | Required | Default |
+| ---- | ---- | -------- | ------- |
+| instance-url | string | yes | |
+| token | string | no | |
+| filter | string | no | |
+| limit | integer | no | 10 |
+| collapse-after | integer | no | 5 |
+
+##### `instance-url`
+The URL pointing to your Alertmanager instance. The widget requests the `/api/v2/alerts` endpoint on the server side.
+
+##### `token`
+An optional bearer token sent in the `Authorization` header of server-side API requests. It is never included in the page, request URLs or logs. Optionally, you can specify this using an environment variable with the syntax `${VARIABLE_NAME}`.
+
+##### `filter`
+An optional [Alertmanager filter expression](https://prometheus.io/docs/alerting/latest/alertmanager/#filtering) forwarded to the API, for example `severity="critical"` or `alertname="TargetDown"`.
+
+##### `limit`
+The maximum number of alerts to show. Set to `-1` to show every firing alert.
+
+##### `collapse-after`
+How many alerts are visible before the "SHOW MORE" button appears. Set to `-1` to never collapse.
 
 ### Clock
 Display a clock showing the current time and date. Optionally, also display the the time in other timezones.

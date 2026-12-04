@@ -1,0 +1,105 @@
+[
+  {
+    "annotations": {
+      "summary": "Target down",
+      "description": "prometheus target 10.0.0.5:9100 has been unreachable for 15 minutes"
+    },
+    "startsAt": "2026-12-04T08:10:00.123456789Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f1d1111111111111",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=up%3D%3D0",
+    "labels": {
+      "alertname": "TargetDown",
+      "instance": "10.0.0.5:9100",
+      "job": "node",
+      "severity": "critical"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": [],
+      "inhibitedBy": []
+    }
+  },
+  {
+    "annotations": {
+      "summary": "KubePodCrashLooping",
+      "description": "pod payments-api-7d9f6 in namespace default is crash looping"
+    },
+    "startsAt": "2026-12-04T09:02:11Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f2d2222222222222",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=rate%28kube_pod_container_status_restarts_total%5B5m%5D%29%3E0",
+    "labels": {
+      "alertname": "KubePodCrashLooping",
+      "namespace": "default",
+      "pod": "payments-api-7d9f6",
+      "severity": "warning"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": ["d444abbf-0000-0000-0000-000000000001"],
+      "inhibitedBy": []
+    }
+  },
+  {
+    "annotations": {
+      "summary": "High memory usage",
+      "description": "node worker-2 is using 94% of its memory"
+    },
+    "startsAt": "2026-12-04T07:45:30Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f3d3333333333333",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=node_memory_MemAvailable_bytes",
+    "labels": {
+      "alertname": "HighMemoryUsage",
+      "instance": "worker-2",
+      "severity": "info"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": [],
+      "inhibitedBy": ["a0e1e5ab-0000-0000-0000-000000000002"]
+    }
+  },
+  {
+    "annotations": {
+      "summary": "KubePodCrashLooping",
+      "description": "pod payments-api-7d9f6 in namespace default is crash looping"
+    },
+    "startsAt": "2026-12-04T09:05:47Z",
+    "endsAt": "0001-01-01T00:00:00Z",
+    "fingerprint": "f2d2222222222222",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=rate%28kube_pod_container_status_restarts_total%5B5m%5D%29%3E0",
+    "labels": {
+      "alertname": "KubePodCrashLooping",
+      "namespace": "default",
+      "pod": "payments-api-7d9f6",
+      "severity": "warning"
+    },
+    "status": {
+      "state": "firing",
+      "silencedBy": ["d444abbf-0000-0000-0000-000000000001"],
+      "inhibitedBy": []
+    }
+  },
+  {
+    "annotations": {
+      "summary": "Disk space recovered",
+      "description": "the previous disk space condition on worker-1 has cleared"
+    },
+    "startsAt": "2026-12-04T06:00:00Z",
+    "endsAt": "2026-12-04T08:30:00Z",
+    "fingerprint": "f9d9999999999999",
+    "generatorURL": "https://prometheus.example.com/graph?g0.expr=node_filesystem_avail_bytes",
+    "labels": {
+      "alertname": "DiskSpaceLow",
+      "instance": "worker-1",
+      "severity": "warning"
+    },
+    "status": {
+      "state": "resolved",
+      "silencedBy": [],
+      "inhibitedBy": []
+    }
+  }
+]
