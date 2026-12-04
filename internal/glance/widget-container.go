@@ -10,6 +10,11 @@ type containerWidgetBase struct {
 	Widgets widgets `yaml:"widgets"`
 }
 
+// isWidgetContainer marks the widget as a container so that updateWidget
+// doesn't make it consume an update slot or skip it based on its own cache
+// state, both of which are derived from its children instead.
+func (widget *containerWidgetBase) isWidgetContainer() {}
+
 func (widget *containerWidgetBase) _initializeWidgets() error {
 	for i := range widget.Widgets {
 		if err := widget.Widgets[i].initialize(); err != nil {
@@ -34,7 +39,7 @@ func (widget *containerWidgetBase) _update(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			widget.update(ctx)
+			updateWidget(ctx, widget, true)
 		}()
 	}
 

@@ -9,6 +9,9 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -136,6 +139,7 @@ type widget interface {
 	setID(uint64)
 	handleRequest(w http.ResponseWriter, r *http.Request)
 	setHideHeader(bool)
+	getWidgetBase() *widgetBase
 }
 
 type cacheType int
@@ -164,13 +168,46 @@ type widgetBase struct {
 	cacheType           cacheType        `yaml:"-"`
 	nextUpdate          time.Time        `yaml:"-"`
 	updateRetriedTimes  int              `yaml:"-"`
+
+	// updateMu serializes updates and renders of this widget so that the
+	// widget's state is never mutated while it's being read for rendering.
+	// Renders use TryLock and fall back to the last cached render (or a
+	// placeholder) while an update is in progress so that a slow upstream
+	// never blocks the delivery of the rest of the page.
+	updateMu sync.Mutex `yaml:"-"`
+	// sfMu guards updateInFlight which provides per-widget singleflight:
+	// concurrent requests for the same outdated widget share a single update.
+	sfMu           sync.Mutex    `yaml:"-"`
+	updateInFlight chan struct{} `yaml:"-"`
+	// cachedRender holds the most recent successful render, allowing renders
+	// to be served instantly while an update is running in the background.
+	cachedRender atomic.Value `yaml:"-"` // stores template.HTML
 }
 
 type widgetProviders struct {
 	assetResolver func(string) string
 }
 
+func (w *widgetBase) getWidgetBase() *widgetBase {
+	return w
+}
+
 func (w *widgetBase) requiresUpdate(now *time.Time) bool {
+	if w.cacheType == cacheTypeInfinite {
+		return false
+	}
+
+	if !w.updateMu.TryLock() {
+		// The widget is currently being updated or rendered, treat it as
+		// stale so that the caller schedules a refresh of its content.
+		return true
+	}
+	defer w.updateMu.Unlock()
+
+	return w.requiresUpdateLocked(now)
+}
+
+func (w *widgetBase) requiresUpdateLocked(now *time.Time) bool {
 	if w.cacheType == cacheTypeInfinite {
 		return false
 	}
@@ -180,6 +217,13 @@ func (w *widgetBase) requiresUpdate(now *time.Time) bool {
 	}
 
 	return now.After(w.nextUpdate)
+}
+
+func (w *widgetBase) isUpdating() bool {
+	w.sfMu.Lock()
+	defer w.sfMu.Unlock()
+
+	return w.updateInFlight != nil
 }
 
 func (w *widgetBase) IsWIP() bool {
@@ -215,6 +259,36 @@ func (w *widgetBase) setProviders(providers *widgetProviders) {
 }
 
 func (w *widgetBase) renderTemplate(data any, t *template.Template) template.HTML {
+	if !w.updateMu.TryLock() {
+		if w.isUpdating() {
+			// The widget is being updated in the background, serve the most
+			// recent render if there is one so that a slow upstream doesn't
+			// block the rest of the page.
+			return w.fallbackRender()
+		}
+
+		// Another render is in progress, wait for it to finish and render
+		// with the latest state.
+		w.updateMu.Lock()
+	}
+	defer w.updateMu.Unlock()
+
+	return w.renderTemplateLocked(data, t)
+}
+
+// fallbackRender returns the most recent render of the widget or, if it has
+// never been rendered, a placeholder. Used while an update is in progress.
+func (w *widgetBase) fallbackRender() template.HTML {
+	if cached, ok := w.cachedRender.Load().(template.HTML); ok {
+		return cached
+	}
+
+	return w.renderUpdatingPlaceholder()
+}
+
+// renderTemplateLocked must only be called with the widget's updateMu held,
+// either via renderTemplate or from within the widget's own update.
+func (w *widgetBase) renderTemplateLocked(data any, t *template.Template) template.HTML {
 	w.templateBuffer.Reset()
 	err := t.Execute(&w.templateBuffer, data)
 	if err != nil {
@@ -237,7 +311,105 @@ func (w *widgetBase) renderTemplate(data any, t *template.Template) template.HTM
 		}
 	}
 
-	return template.HTML(w.templateBuffer.String())
+	rendered := template.HTML(w.templateBuffer.String())
+	w.cachedRender.Store(rendered)
+
+	return rendered
+}
+
+// renderUpdatingPlaceholder returns a temporary widget frame shown while the
+// widget's very first update is still in progress. It carries the same
+// widget-<id> element ID as a regular render so that the client can swap in
+// the real content once the update finishes. Only immutable fields (set
+// during initialization) are read here since no lock is held.
+func (w *widgetBase) renderUpdatingPlaceholder() template.HTML {
+	var sb strings.Builder
+
+	sb.WriteString(`<div id="widget-`)
+	sb.WriteString(strconv.FormatUint(w.ID, 10))
+	sb.WriteString(`" class="widget widget-type-`)
+	sb.WriteString(template.HTMLEscapeString(w.Type))
+	sb.WriteString(`">`)
+
+	if !w.HideHeader {
+		sb.WriteString(`<div class="widget-header"><h2 class="uppercase">`)
+		sb.WriteString(template.HTMLEscapeString(w.Title))
+		sb.WriteString(`</h2></div>`)
+	}
+
+	sb.WriteString(`<div class="widget-content"><div class="flex items-center justify-center padding-block-5">` +
+		`<div class="loading-icon" aria-hidden="true"></div><div class="visually-hidden">Loading</div>` +
+		`</div></div></div>`)
+
+	return template.HTML(sb.String())
+}
+
+// maxConcurrentWidgetUpdates bounds how many widgets can be fetching from
+// upstream sources at the same time across the entire application.
+const maxConcurrentWidgetUpdates = 8
+
+var widgetUpdateSemaphore = make(chan struct{}, maxConcurrentWidgetUpdates)
+
+type widgetContainerMarker interface {
+	isWidgetContainer()
+}
+
+// updateWidget runs the widget's update with per-widget singleflight and
+// globally bounded concurrency. If an update for this widget is already in
+// flight, the caller either waits for it to finish (wait=true) or returns
+// immediately (wait=false) without starting a duplicate update. A failure
+// inside a single widget's update only affects that widget's own state.
+func updateWidget(ctx context.Context, w widget, wait bool) {
+	base := w.getWidgetBase()
+
+	base.sfMu.Lock()
+	if base.updateInFlight != nil {
+		done := base.updateInFlight
+		base.sfMu.Unlock()
+
+		if wait {
+			<-done
+		}
+
+		return
+	}
+
+	done := make(chan struct{})
+	base.updateInFlight = done
+	base.sfMu.Unlock()
+
+	defer func() {
+		base.sfMu.Lock()
+		base.updateInFlight = nil
+		base.sfMu.Unlock()
+		close(done)
+	}()
+
+	// Container widgets only orchestrate the updates of their children and
+	// do no upstream work of their own, so they don't consume a slot. This
+	// also prevents a deadlock where all slots are held by containers
+	// waiting for children that can't acquire a slot themselves.
+	_, isContainer := w.(widgetContainerMarker)
+
+	if !isContainer {
+		widgetUpdateSemaphore <- struct{}{}
+		defer func() { <-widgetUpdateSemaphore }()
+	}
+
+	base.updateMu.Lock()
+	defer base.updateMu.Unlock()
+
+	if !isContainer {
+		// The widget may have become fresh while we were waiting for a slot
+		// or the lock (e.g. a concurrent update completed), don't fetch
+		// again. Containers delegate this check to their children.
+		now := time.Now()
+		if !base.requiresUpdateLocked(&now) {
+			return
+		}
+	}
+
+	w.update(ctx)
 }
 
 func (w *widgetBase) withTitle(title string) *widgetBase {

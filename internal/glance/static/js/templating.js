@@ -29,6 +29,18 @@ export function findAll(selector) {
     return document.querySelectorAll(selector);
 }
 
+// Returns all elements matching the selector within the given root,
+// including the root itself if it's an element that matches.
+export function findAllWithin(root, selector) {
+    const elements = Array.from(root.querySelectorAll(selector));
+
+    if (root.nodeType === Node.ELEMENT_NODE && root.matches(selector)) {
+        elements.unshift(root);
+    }
+
+    return elements;
+}
+
 
 HTMLCollection.prototype.map = function(fn) {
     return Array.from(this).map(fn);

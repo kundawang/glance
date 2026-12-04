@@ -1,8 +1,9 @@
 
 import { clamp } from "./utils.js";
+import { findAllWithin } from "./templating.js";
 
-export function setupMasonries() {
-    const masonryContainers = document.getElementsByClassName("masonry");
+export function setupMasonries(root = document) {
+    const masonryContainers = findAllWithin(root, ".masonry");
 
     for (let i = 0; i < masonryContainers.length; i++) {
         const container = masonryContainers[i];

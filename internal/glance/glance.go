@@ -230,43 +230,37 @@ func newApplication(c *config) (*application, error) {
 	return app, nil
 }
 
-func (p *page) updateOutdatedWidgets() {
+// triggerAsyncWidgetUpdates kicks off background updates for all outdated
+// widgets on the page without waiting for them and returns the IDs of the
+// widgets that were stale at the time of the call. Updates are deduplicated
+// per widget (singleflight) and bounded in concurrency, and a failing widget
+// does not prevent any other widget from updating or being served.
+func (p *page) triggerAsyncWidgetUpdates() []uint64 {
 	now := time.Now()
-
-	var wg sync.WaitGroup
+	staleWidgetIDs := make([]uint64, 0, 8)
 	context := context.Background()
 
-	for w := range p.HeadWidgets {
-		widget := p.HeadWidgets[w]
-
-		if !widget.requiresUpdate(&now) {
-			continue
-		}
-
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			widget.update(context)
-		}()
-	}
-
-	for c := range p.Columns {
-		for w := range p.Columns[c].Widgets {
-			widget := p.Columns[c].Widgets[w]
+	trigger := func(widgets []widget) {
+		for w := range widgets {
+			widget := widgets[w]
 
 			if !widget.requiresUpdate(&now) {
 				continue
 			}
 
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				widget.update(context)
-			}()
+			staleWidgetIDs = append(staleWidgetIDs, widget.GetID())
+
+			go updateWidget(context, widget, false)
 		}
 	}
 
-	wg.Wait()
+	trigger(p.HeadWidgets)
+
+	for c := range p.Columns {
+		trigger(p.Columns[c].Widgets)
+	}
+
+	return staleWidgetIDs
 }
 
 func (a *application) resolveUserDefinedAssetPath(path string) string {
@@ -346,24 +340,61 @@ func (a *application) handlePageContentRequest(w http.ResponseWriter, r *http.Re
 		Page: page,
 	}
 
-	var err error
+	// Kick off updates for outdated widgets in the background without
+	// waiting for them. Widgets with cached content are rendered from their
+	// last known state below (stale-while-revalidate), widgets that have
+	// never been rendered get a placeholder. The client is told which
+	// widgets are stale so it can fetch their fresh content individually.
+	staleWidgetIDs := page.triggerAsyncWidgetUpdates()
+
 	var responseBytes bytes.Buffer
-
-	func() {
-		page.mu.Lock()
-		defer page.mu.Unlock()
-
-		page.updateOutdatedWidgets()
-		err = pageContentTemplate.Execute(&responseBytes, pageData)
-	}()
-
+	err := pageContentTemplate.Execute(&responseBytes, pageData)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(err.Error()))
 		return
 	}
 
+	if len(staleWidgetIDs) > 0 {
+		staleIDs := make([]string, len(staleWidgetIDs))
+		for i, id := range staleWidgetIDs {
+			staleIDs[i] = strconv.FormatUint(id, 10)
+		}
+
+		w.Header().Set("X-Stale-Widgets", strings.Join(staleIDs, ","))
+	}
+
 	w.Write(responseBytes.Bytes())
+}
+
+// handleWidgetContentRequest serves the rendered content of a single widget.
+// If the widget is outdated, the caller waits for its update (joining any
+// already in-flight update rather than starting a duplicate), which allows
+// clients to subscribe to the fresh content of individual stale widgets
+// without re-fetching the entire page.
+func (a *application) handleWidgetContentRequest(w http.ResponseWriter, r *http.Request) {
+	if a.handleUnauthorizedResponse(w, r, showUnauthorizedJSON) {
+		return
+	}
+
+	widgetID, err := strconv.ParseUint(r.PathValue("widget"), 10, 64)
+	if err != nil {
+		a.handleNotFound(w, r)
+		return
+	}
+
+	widget, exists := a.widgetByID[widgetID]
+	if !exists {
+		a.handleNotFound(w, r)
+		return
+	}
+
+	now := time.Now()
+	if widget.requiresUpdate(&now) {
+		updateWidget(context.Background(), widget, true)
+	}
+
+	w.Write([]byte(widget.Render()))
 }
 
 func (a *application) addressOfRequest(r *http.Request) string {
@@ -449,6 +480,7 @@ func (a *application) server() (func() error, func() error) {
 	mux.HandleFunc("GET /{page}", a.handlePageRequest)
 
 	mux.HandleFunc("GET /api/pages/{page}/content/{$}", a.handlePageContentRequest)
+	mux.HandleFunc("GET /api/widgets/{widget}/content/{$}", a.handleWidgetContentRequest)
 
 	if !a.Config.Theme.DisablePicker {
 		mux.HandleFunc("POST /api/set-theme/{key}", a.handleThemeChangeRequest)

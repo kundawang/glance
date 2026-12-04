@@ -1,19 +1,65 @@
 import { setupPopovers } from './popover.js';
 import { setupMasonries } from './masonry.js';
 import { throttledDebounce, isElementVisible, openURLInNewTab } from './utils.js';
-import { elem, find, findAll } from './templating.js';
+import { elem, find, findAll, findAllWithin } from './templating.js';
 
 async function fetchPageContent(pageData) {
     // TODO: handle non 200 status codes/time outs
     // TODO: add retries
     const response = await fetch(`${pageData.baseURL}/api/pages/${pageData.slug}/content/`);
+    const staleWidgetsHeader = response.headers.get("X-Stale-Widgets");
+    const staleWidgets = staleWidgetsHeader ? staleWidgetsHeader.split(",") : [];
     const content = await response.text();
 
-    return content;
+    return { content, staleWidgets };
 }
 
-function setupCarousels() {
-    const carouselElements = document.getElementsByClassName("carousel-container");
+// Fetches the fresh content of a single stale widget and swaps it in place.
+// The server waits for any in-flight update of that widget, so this resolves
+// with up-to-date content without affecting the rest of the page. Failures
+// leave the currently displayed (cached or placeholder) content untouched.
+async function updateWidgetContent(widgetID) {
+    let response;
+
+    try {
+        response = await fetch(`${pageData.baseURL}/api/widgets/${widgetID}/content/`);
+    } catch (error) {
+        return;
+    }
+
+    if (!response.ok) {
+        return;
+    }
+
+    const currentElement = document.getElementById(`widget-${widgetID}`);
+
+    if (currentElement == null) {
+        return;
+    }
+
+    const template = document.createElement("template");
+    template.innerHTML = (await response.text()).trim();
+    const updatedElement = template.content.firstElementChild;
+
+    if (updatedElement == null) {
+        return;
+    }
+
+    currentElement.replaceWith(updatedElement);
+
+    try {
+        await setupPageContent(updatedElement);
+    } catch (error) {
+        console.error(error);
+    }
+
+    setTimeout(() => {
+        setupTruncatedElementTitles(updatedElement);
+    }, 50);
+}
+
+function setupCarousels(root = document) {
+    const carouselElements = findAllWithin(root, ".carousel-container");
 
     if (carouselElements.length == 0) {
         return;
@@ -95,8 +141,8 @@ function updateRelativeTimeForElements(elements)
     }
 }
 
-function setupSearchBoxes() {
-    const searchWidgets = document.getElementsByClassName("search");
+function setupSearchBoxes(root = document) {
+    const searchWidgets = findAllWithin(root, ".search");
 
     if (searchWidgets.length == 0) {
         return;
@@ -193,14 +239,16 @@ function setupSearchBoxes() {
             document.removeEventListener("input", handleInput);
         });
 
-        document.addEventListener("keydown", (event) => {
-            if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-            if (event.code != "KeyS") return;
-            if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (root === document) {
+            document.addEventListener("keydown", (event) => {
+                if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+                if (event.code != "KeyS") return;
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
 
-            inputElement.focus();
-            event.preventDefault();
-        });
+                inputElement.focus();
+                event.preventDefault();
+            });
+        }
 
         kbdElement.addEventListener("mousedown", () => {
             requestAnimationFrame(() => inputElement.focus());
@@ -208,8 +256,8 @@ function setupSearchBoxes() {
     }
 }
 
-function setupDynamicRelativeTime() {
-    const elements = document.querySelectorAll("[data-dynamic-relative-time]");
+function setupDynamicRelativeTime(root = document) {
+    const elements = findAllWithin(root, "[data-dynamic-relative-time]");
     const updateInterval = 60 * 1000;
     let lastUpdateTime = Date.now();
 
@@ -250,8 +298,8 @@ function setupDynamicRelativeTime() {
     });
 }
 
-function setupGroups() {
-    const groups = document.getElementsByClassName("widget-type-group");
+function setupGroups(root = document) {
+    const groups = findAllWithin(root, ".widget-type-group");
 
     if (groups.length == 0) {
         return;
@@ -310,8 +358,8 @@ function setupGroups() {
     }
 }
 
-function setupLazyImages() {
-    const images = document.querySelectorAll("img[loading=lazy]");
+function setupLazyImages(root = document) {
+    const images = findAllWithin(root, "img[loading=lazy]");
 
     if (images.length == 0) {
         return;
@@ -385,8 +433,8 @@ function attachExpandToggleButton(collapsibleContainer) {
 };
 
 
-function setupCollapsibleLists() {
-    const collapsibleLists = document.querySelectorAll(".list.collapsible-container");
+function setupCollapsibleLists(root = document) {
+    const collapsibleLists = findAllWithin(root, ".list.collapsible-container");
 
     if (collapsibleLists.length == 0) {
         return;
@@ -419,8 +467,8 @@ function setupCollapsibleLists() {
     }
 }
 
-function setupCollapsibleGrids() {
-    const collapsibleGridElements = document.querySelectorAll(".cards-grid.collapsible-container");
+function setupCollapsibleGrids(root = document) {
+    const collapsibleGridElements = findAllWithin(root, ".cards-grid.collapsible-container");
 
     if (collapsibleGridElements.length == 0) {
         return;
@@ -495,8 +543,14 @@ function setupCollapsibleGrids() {
 }
 
 const contentReadyCallbacks = [];
+let contentIsReady = false;
 
 function afterContentReady(callback) {
+    if (contentIsReady) {
+        callback();
+        return;
+    }
+
     contentReadyCallbacks.push(callback);
 }
 
@@ -572,8 +626,8 @@ function zoneDiffText(diffInMinutes) {
     return { text: `${sign}${hours}h~`, title: `${hours} hour${hourSuffix} and ${minutes} minutes ${signText}` };
 }
 
-function setupClocks() {
-    const clocks = document.getElementsByClassName('clock');
+function setupClocks(root = document) {
+    const clocks = findAllWithin(root, '.clock');
 
     if (clocks.length == 0) {
         return;
@@ -633,8 +687,8 @@ function setupClocks() {
     updateClocks();
 }
 
-async function setupCalendars() {
-    const elems = document.getElementsByClassName("calendar");
+async function setupCalendars(root = document) {
+    const elems = findAllWithin(root, ".calendar");
     if (elems.length == 0) return;
 
     // TODO: implement prefetching, currently loads as a nasty waterfall of requests
@@ -644,8 +698,8 @@ async function setupCalendars() {
         calendar.default(elems[i]);
 }
 
-async function setupTodos() {
-    const elems = Array.from(document.getElementsByClassName("todo"));
+async function setupTodos(root = document) {
+    const elems = Array.from(findAllWithin(root, ".todo"));
     if (elems.length == 0) return;
 
     const todo = await import ('./todo.js');
@@ -655,8 +709,8 @@ async function setupTodos() {
     }
 }
 
-function setupTruncatedElementTitles() {
-    const elements = document.querySelectorAll(".text-truncate, .single-line-titles .title, .text-truncate-2-lines, .text-truncate-3-lines");
+function setupTruncatedElementTitles(root = document) {
+    const elements = findAllWithin(root, ".text-truncate, .single-line-titles .title, .text-truncate-2-lines, .text-truncate-3-lines");
 
     if (elements.length == 0) {
         return;
@@ -753,31 +807,39 @@ function initThemePicker() {
     });
 }
 
+// Attaches all widget interactions within the given root. Called with the
+// document for the initial page load and with a widget's element after its
+// content gets swapped in following a background update.
+async function setupPageContent(root) {
+    setupPopovers(root);
+    setupClocks(root);
+    await setupCalendars(root);
+    await setupTodos(root);
+    setupCarousels(root);
+    setupSearchBoxes(root);
+    setupCollapsibleLists(root);
+    setupCollapsibleGrids(root);
+    setupGroups(root);
+    setupMasonries(root);
+    setupDynamicRelativeTime(root);
+    setupLazyImages(root);
+}
+
 async function setupPage() {
     initThemePicker();
 
     const pageElement = document.getElementById("page");
     const pageContentElement = document.getElementById("page-content");
-    const pageContent = await fetchPageContent(pageData);
+    const { content, staleWidgets } = await fetchPageContent(pageData);
 
-    pageContentElement.innerHTML = pageContent;
+    pageContentElement.innerHTML = content;
 
     try {
-        setupPopovers();
-        setupClocks()
-        await setupCalendars();
-        await setupTodos();
-        setupCarousels();
-        setupSearchBoxes();
-        setupCollapsibleLists();
-        setupCollapsibleGrids();
-        setupGroups();
-        setupMasonries();
-        setupDynamicRelativeTime();
-        setupLazyImages();
+        await setupPageContent(document);
     } finally {
         pageElement.classList.add("content-ready");
         pageElement.setAttribute("aria-busy", "false");
+        contentIsReady = true;
 
         for (let i = 0; i < contentReadyCallbacks.length; i++) {
             contentReadyCallbacks[i]();
@@ -790,6 +852,13 @@ async function setupPage() {
         setTimeout(() => {
             document.body.classList.add("page-columns-transitioned");
         }, 300);
+    }
+
+    // The initial content was served from cache (or placeholders) without
+    // waiting for slow upstreams; refresh each stale widget independently
+    // and swap in its fresh content as it becomes available.
+    for (let i = 0; i < staleWidgets.length; i++) {
+        updateWidgetContent(staleWidgets[i]);
     }
 }
 

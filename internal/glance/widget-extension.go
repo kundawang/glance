@@ -62,10 +62,19 @@ func (widget *extensionWidget) update(ctx context.Context) {
 		widget.TitleURL = extension.TitleURL
 	}
 
-	widget.cachedHTML = widget.renderTemplate(widget, extensionWidgetTemplate)
+	widget.cachedHTML = widget.renderTemplateLocked(widget, extensionWidgetTemplate)
 }
 
 func (widget *extensionWidget) Render() template.HTML {
+	if !widget.updateMu.TryLock() {
+		if widget.isUpdating() {
+			return widget.fallbackRender()
+		}
+
+		widget.updateMu.Lock()
+	}
+	defer widget.updateMu.Unlock()
+
 	return widget.cachedHTML
 }
 
