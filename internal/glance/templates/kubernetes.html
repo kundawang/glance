@@ -1,0 +1,25 @@
+{{ template "widget-base.html" . }}
+
+{{ define "widget-content" }}
+<div class="dynamic-columns list-gap-24 list-with-separator">
+    {{- range .Groups }}
+    <div class="bookmarks-group">
+        <div class="bookmarks-group-title size-h3 margin-bottom-3">{{ .Title }}</div>
+        <ul class="list list-gap-2">
+        {{- range .Links }}
+        <li>
+            <div class="flex items-center gap-10">
+                <a href="{{ .URL | safeURL }}" class="bookmarks-link color-highlight size-h4" target="_blank" rel="noreferrer">{{ .Title }}</a>
+            </div>
+            {{- if .Description }}
+            <div class="margin-bottom-5 size-h5 color-base">{{ .Description }}</div>
+            {{- end }}
+        </li>
+        {{- end }}
+        </ul>
+    </div>
+    {{- else }}
+    <div class="text-center">No Ingress or Gateway hosts discovered.</div>
+    {{- end }}
+</div>
+{{ end }}

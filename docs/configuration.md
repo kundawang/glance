@@ -31,6 +31,7 @@
   - [Monitor](#monitor)
   - [Releases](#releases)
   - [Docker Containers](#docker-containers)
+  - [Kubernetes](#kubernetes)
   - [DNS Stats](#dns-stats)
   - [Server Stats](#server-stats)
   - [Repository](#repository)
@@ -2329,6 +2330,122 @@ Whether to only show running containers. If set to `true` only containers that a
 | glance.id | The custom ID of the container. Used to group containers under a single parent. |
 | glance.parent | The ID of the parent container. Used to group containers under a single parent. |
 | glance.category | The category of the container. Used to filter containers by category. |
+
+### Kubernetes
+Display the hosts and paths exposed by Ingresses and Gateway API HTTPRoutes in a set of namespaces.
+
+> [!NOTE]
+>
+> This is a read-only discovery source. It only performs `GET` requests for `ingresses`, `gateways` and `httproutes` in the namespaces you list. It never reads Secrets, annotations, or any other resource, and never writes to the cluster.
+
+Example:
+
+```yaml
+- type: kubernetes
+  namespaces:
+    - prod
+    - dev
+  ingress-classes:
+    - nginx
+  gateway-classes:
+    - cilium
+  scheme: https
+```
+
+Preview:
+
+```
+prod
+  app.internal/
+  app.internal/api
+dev
+  dev.internal/docs
+```
+
+The links are grouped per namespace and sorted by host and path, so the same resources always produce the same link set. Duplicate hosts and paths (for example the same host declared in two namespaces) are only shown once.
+
+#### Properties
+
+| Name | Type | Required | Default |
+| ---- | ---- | -------- | ------- |
+| namespaces | array of strings | yes | |
+| api-server | string | no | `https://kubernetes.default.svc` |
+| token | string | no | |
+| token-file | string | no | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
+| ca-file | string | no | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` |
+| insecure-skip-tls-verify | boolean | no | false |
+| ingress-classes | array of strings | no | all classes |
+| gateway-classes | array of strings | no | all classes |
+| include-ingresses | boolean | no | true |
+| include-gateways | boolean | no | true |
+| scheme | string | no | https |
+
+##### `namespaces`
+The namespaces to discover resources in. At least one namespace is required. Namespaces are read individually; if one of them fails, the others are still refreshed.
+
+##### `api-server`
+The base URL of the Kubernetes API. When Glance runs inside the cluster the default is correct. When running outside the cluster, point this at the API server and provide a token (for example via `${KUBERNETES_TOKEN}`).
+
+##### `token`
+The bearer token used for authentication. If left empty, the token file is read instead. You can keep the token out of the config entirely by relying on the mounted service account token.
+
+##### `token-file` / `ca-file`
+Paths to the service account token and CA certificate. These default to the standard in-cluster mount paths.
+
+> [!CAUTION]
+>
+> The token is never rendered in the widget and the token file is only read from disk when the widget updates. Do not put the token in `title`, `title-url` or any other property that is displayed.
+
+##### `ingress-classes` / `gateway-classes`
+Only include Ingresses with one of these `ingressClassName` values, or HTTPRoutes attached to a Gateway with one of these `gatewayClassName` values. If left empty, all classes are included. Filtering by class is recommended so that only resources exposed by the controller you trust show up.
+
+##### `include-ingresses` / `include-gateways`
+Whether to discover Ingresses, Gateway API Gateways and HTTPRoutes, or both. Defaults to both.
+
+##### `scheme`
+The scheme used to build the links. This applies to all discovered hosts and is not read from the resources themselves.
+
+#### RBAC
+Glance needs a service account with read access to the configured namespaces. The minimum verbs are `get` and `list`:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: glance-discovery
+  namespace: prod
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: glance-discovery
+  namespace: prod
+subjects:
+  - kind: ServiceAccount
+    name: glance
+    namespace: glance
+roleRef:
+  kind: Role
+  name: glance-discovery
+  apiGroup: rbac.authorization.k8s.io
+```
+
+> [!NOTE]
+>
+> If a read is denied with a `403` or `401`, the widget keeps the last successfully discovered links and shows an error indicator next to its title. The same applies to other transient API failures. Once access is restored, the next refresh clears the error.
+
+If the Gateway API is not installed in the cluster, the corresponding requests return `404` and are ignored rather than shown as errors.
+
+Named `rules[].host` values must be non-wildcard DNS names to produce a link; wildcard hosts and host-less rules are skipped because they are not directly addressable.
+
+HTTPRoutes are only included when their `parentRefs` point at a Gateway from the configured namespaces. A route attached to a Gateway in a namespace that is not listed is skipped, because its class cannot be verified from the allowed classes.
 
 ### DNS Stats
 Display statistics from a self-hosted ad-blocking DNS resolver such as AdGuard Home, Pi-hole, or Technitium.
