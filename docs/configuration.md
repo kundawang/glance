@@ -2745,7 +2745,7 @@ Optionally, override the display value for the timezone to something more meanin
 
 
 ### Calendar
-Display a calendar.
+Display a calendar, optionally with upcoming events from a read-only CalDAV source.
 
 Example:
 
@@ -2753,6 +2753,21 @@ Example:
 - type: calendar
   first-day-of-week: monday
 ```
+
+To show events from a CalDAV calendar (Nextcloud, Radicale, Baïkal, etc.) below the calendar:
+
+```yaml
+- type: calendar
+  first-day-of-week: monday
+  caldav-url: https://cloud.example.com/remote.php/dav/calendars/user/personal/
+  caldav-username: user
+  caldav-password: ${CALDAV_PASSWORD}
+  caldav-days-ahead: 7
+  timezone: Europe/London
+  hour-format: 24h
+```
+
+The event source is read-only; the server is only ever queried, never modified. Recurring events (`RRULE` with daily, weekly, monthly or yearly frequency) are expanded within the displayed window, cancelled events and occurrences are hidden, and events spanning midnight are shown with their end day. The credentials are only used for the request to your CalDAV server and never appear in the rendered page. If the calendar server cannot be reached, the previously fetched events remain visible along with the time they were last updated.
 
 Preview:
 
@@ -2763,9 +2778,37 @@ Preview:
 | Name | Type | Required | Default |
 | ---- | ---- | -------- | ------- |
 | first-day-of-week | string | no | monday |
+| caldav-url | string | no | |
+| caldav-username | string | no | |
+| caldav-password | string | no | |
+| caldav-days-ahead | integer | no | 7 |
+| timezone | string | no | server timezone |
+| hour-format | string | no | 12h |
+| collapse-after | integer | no | 5 |
 
 ##### `first-day-of-week`
 The day of the week that the calendar starts on. All week days are available as possible values.
+
+##### `caldav-url`
+The URL of the CalDAV calendar collection to fetch events from. When set, the events within the upcoming `caldav-days-ahead` days are displayed below the calendar. Do not include credentials in the URL, use `caldav-username` and `caldav-password` instead.
+
+##### `caldav-username`
+The username used to authenticate against the CalDAV server via HTTP basic auth.
+
+##### `caldav-password`
+The password used to authenticate against the CalDAV server via HTTP basic auth. Use an environment variable (e.g. `${CALDAV_PASSWORD}`) rather than a plaintext value.
+
+##### `caldav-days-ahead`
+The number of days, starting from today, for which events are fetched and displayed. Must be between 1 and 92.
+
+##### `timezone`
+A timezone identifier such as `Europe/London` used to interpret floating event times and to display the events. Defaults to the timezone of the server Glance is running on.
+
+##### `hour-format`
+Either `12h` or `24h`, controls how event times are displayed.
+
+##### `collapse-after`
+How many events are visible before the list is collapsed. Set to `-1` to never collapse.
 
 ### Calendar (legacy)
 Display a calendar.

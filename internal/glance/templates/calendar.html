@@ -4,4 +4,23 @@
 <div class="widget-small-content-bounds">
     <div class="calendar" data-first-day-of-week="{{ .FirstDay }}"></div>
 </div>
+{{- if .HasEventsSource }}
+<div class="margin-top-15">
+    {{- if .Events }}
+    <ul class="list list-gap-10 collapsible-container" data-collapse-after="{{ .CollapseAfter }}">
+        {{- range .Events }}
+        <li>
+            <div class="size-h6 color-subdue">{{ .DayLabel }} · {{ .TimeLabel }}</div>
+            <div class="color-highlight text-truncate block" title="{{ .Summary }}">{{ .Summary }}</div>
+        </li>
+        {{- end }}
+    </ul>
+    {{- else }}
+    <p class="size-h6 color-subdue">No upcoming events</p>
+    {{- end }}
+    {{- if not .EventsUpdatedAt.IsZero }}
+    <div class="size-h6 color-subdue margin-top-10">Updated <span {{ dynamicRelativeTimeAttrs .EventsUpdatedAt }}></span></div>
+    {{- end }}
+</div>
+{{- end }}
 {{ end }}
